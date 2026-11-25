@@ -46,6 +46,40 @@ describe("estimate", () => {
   });
 });
 
+describe("estimate what-if (rate and team size)", () => {
+  const stories = [story("S1", "M"), story("S2", "L"), story("S3", "XL")];
+  const base = estimate(stories, health(70), 10);
+
+  it("changes cost and duration but never the hours", () => {
+    const adj = estimate(stories, health(70), 10, { rate: 100, teamSize: 6 });
+    expect(adj.totals).toEqual(base.totals);
+    expect(adj.lines).toEqual(base.lines);
+    expect(adj.cost.likely).toBe(base.totals.likely * 100);
+    expect(adj.weeks.likely).toBe(Math.max(1, Math.ceil(base.totals.likely / (6 * 30))));
+    expect(adj.weeks.likely).toBeLessThan(base.weeks.likely);
+  });
+  it("defaults are unchanged when no options are given", () => {
+    expect(estimate(stories, health(70), 10, {})).toEqual(base);
+    expect(base.rate).toBe(55);
+    expect(base.teamSize).toBe(3);
+  });
+  it("clamps and sanitises bad input instead of producing nonsense", () => {
+    expect(estimate(stories, health(70), 0, { rate: -5 }).rate).toBe(1);
+    expect(estimate(stories, health(70), 0, { rate: 99999 }).rate).toBe(1000);
+    expect(estimate(stories, health(70), 0, { rate: NaN }).rate).toBe(55);
+    expect(estimate(stories, health(70), 0, { teamSize: 0 }).teamSize).toBe(1);
+    expect(estimate(stories, health(70), 0, { teamSize: 2.6 }).teamSize).toBe(3);
+    expect(estimate(stories, health(70), 0, { teamSize: 500 }).teamSize).toBe(50);
+    expect(estimate(stories, health(70), 0, { teamSize: NaN }).teamSize).toBe(3);
+  });
+  it("states adjusted assumptions honestly", () => {
+    const adj = estimate(stories, health(70), 0, { rate: 80, teamSize: 4 });
+    expect(adj.assumptions.join(" ")).toContain("$80/hour (adjusted by the user)");
+    expect(adj.assumptions.join(" ")).toContain("Team of 4 engineers");
+    expect(base.assumptions.join(" ")).toContain("illustrative default");
+  });
+});
+
 describe("parsers", () => {
   it("parseRepo accepts common GitHub forms and rejects the rest", () => {
     expect(parseRepo("https://github.com/a/b")).toEqual({ owner: "a", repo: "b" });

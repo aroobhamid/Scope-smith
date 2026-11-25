@@ -414,6 +414,26 @@ textarea:disabled {
 .filters input {
   max-width: 220px;
 }
+.field {
+  flex: 1 1 200px;
+  max-width: 260px;
+}
+.field label {
+  margin-top: 0;
+}
+.error-text {
+  color: var(--bad);
+  font-size: 13px;
+  margin-top: 8px;
+}
+.field + .field,
+.row + .hint,
+.row + .error-text {
+  margin-top: 0;
+}
+input[aria-invalid="true"] {
+  border-color: var(--bad);
+}
 
 /* ---------- Chips, badges ---------- */
 .chip {
