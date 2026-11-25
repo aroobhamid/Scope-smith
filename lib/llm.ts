@@ -1,4 +1,5 @@
 import OpenAI from "openai";
+import type { z } from "zod";
 
 let cached: OpenAI | null = null;
 
@@ -19,27 +20,40 @@ export function llmConfigured(): boolean {
   );
 }
 
-/** One model call through the LiteLLM gateway. Never leaks provider errors to the browser. */
-export async function ask(
-  system: string,
-  user: string,
-  opts: { maxTokens?: number } = {},
-): Promise<string> {
+export type LlmOpts = { maxTokens?: number; signal?: AbortSignal };
+
+/**
+ * One model call through the LiteLLM gateway. Never leaks provider errors to the browser.
+ * If the model rejects the usual sampling parameters (HTTP 400), retries once with the
+ * newer `max_completion_tokens` parameter and no temperature.
+ */
+export async function ask(system: string, user: string, opts: LlmOpts = {}): Promise<string> {
+  const messages: OpenAI.Chat.ChatCompletionMessageParam[] = [
+    { role: "system", content: system },
+    { role: "user", content: user },
+  ];
+  const model = process.env.LITELLM_MODEL!;
+  const max = opts.maxTokens ?? 1800;
+  const reqOpts = { timeout: 55_000, signal: opts.signal };
   try {
-    const res = await client().chat.completions.create(
-      {
-        model: process.env.LITELLM_MODEL!,
-        messages: [
-          { role: "system", content: system },
-          { role: "user", content: user },
-        ],
-        max_tokens: opts.maxTokens ?? 1800,
-        temperature: 0.2,
-      },
-      { timeout: 55_000 },
-    );
-    return res.choices[0]?.message?.content ?? "";
+    try {
+      const res = await client().chat.completions.create(
+        { model, messages, max_tokens: max, temperature: 0.2 },
+        reqOpts,
+      );
+      return res.choices[0]?.message?.content ?? "";
+    } catch (err) {
+      if (err instanceof OpenAI.APIError && err.status === 400 && !opts.signal?.aborted) {
+        const res = await client().chat.completions.create(
+          { model, messages, max_completion_tokens: max },
+          reqOpts,
+        );
+        return res.choices[0]?.message?.content ?? "";
+      }
+      throw err;
+    }
   } catch (err) {
+    if (opts.signal?.aborted) throw new Error("Assessment cancelled.");
     console.error("LLM call failed", err);
     throw new Error("The AI gateway call failed. Check the server logs.");
   }
@@ -58,23 +72,25 @@ export function parseJson<T>(text: string): T | null {
   }
 }
 
-export async function askJson<T>(
+/** Calls the model and validates the reply with a zod schema. One repair attempt, then null. */
+export async function askJson<S extends z.ZodType>(
   system: string,
   user: string,
-  opts: { maxTokens?: number } = {},
-): Promise<T | null> {
-  const text = await ask(
-    system + "\nReply with a single JSON object only. No prose, no code fences.",
-    user,
-    opts,
-  );
-  const parsed = parseJson<T>(text);
-  if (parsed) return parsed;
-  // one repair attempt
-  const retry = await ask(
-    system + "\nReply with a single valid JSON object only.",
-    user + "\n\nYour previous reply was not valid JSON. Return only the JSON object.",
-    opts,
-  );
-  return parseJson<T>(retry);
+  schema: S,
+  opts: LlmOpts = {},
+): Promise<z.output<S> | null> {
+  const sys = system + "\nReply with a single JSON object only. No prose, no code fences.";
+  let note = "";
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const reply = await ask(sys, user + note, opts);
+    const obj = parseJson<unknown>(reply);
+    if (obj === null) {
+      note = "\n\nYour previous reply was not valid JSON. Return only the JSON object.";
+      continue;
+    }
+    const r = schema.safeParse(obj);
+    if (r.success) return r.data;
+    note = `\n\nYour previous reply did not match the required shape (${r.error.issues[0]?.message ?? "invalid"}). Return only a corrected JSON object.`;
+  }
+  return null;
 }

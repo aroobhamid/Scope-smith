@@ -80,6 +80,15 @@ async function raw(
   }
 }
 
+/** Fetches one file from a public repo on demand (used by the Critic's re-investigation). */
+export async function fetchRepoFile(
+  f: { owner: string; repo: string; branch: string },
+  path: string,
+  max = 20_000,
+): Promise<string | null> {
+  return raw(f.owner, f.repo, f.branch, path, max);
+}
+
 function scoreKeyFile(e: TreeEntry, focus: string[]): number {
   const name = e.path.split("/").pop() ?? "";
   const depth = e.path.split("/").length - 1;

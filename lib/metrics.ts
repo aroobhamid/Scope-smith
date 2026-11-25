@@ -104,7 +104,14 @@ export function deterministicFindings(
   nextId: () => string,
 ): Finding[] {
   const out: Finding[] = [];
-  const add = (x: Omit<Finding, "id">) => out.push({ id: nextId(), ...x });
+  const add = (x: Omit<Finding, "id" | "status" | "confidence" | "tool"> & { tool?: string }) =>
+    out.push({
+      id: nextId(),
+      status: "verified",
+      confidence: "high",
+      tool: x.tool ?? "Repository metrics (GitHub tree and commits)",
+      ...x,
+    });
 
   for (const v of vulns.slice(0, 8)) {
     add({
@@ -113,6 +120,8 @@ export function deterministicFindings(
       category: "Security",
       detail: `Declared in ${v.dep.file}. ${v.vulns[0].summary} (${v.vulns.slice(0, 3).map((x) => x.id).join(", ")}).`,
       evidenceLabel: v.vulns[0].id,
+      tool: "OSV.dev",
+      recommendation: `Upgrade ${v.dep.name} to a patched version and re-run the dependency scan.`,
       evidenceUrl: `https://osv.dev/vulnerability/${encodeURIComponent(v.vulns[0].id)}`,
       source: "auditor",
     });
@@ -124,6 +133,9 @@ export function deterministicFindings(
       category: "Security",
       detail: `A ${s.kind} pattern appears in ${s.path}. The value is not shown here. Rotate it and move it to environment variables.`,
       evidenceLabel: s.path,
+      file: s.path,
+      tool: "Secret scanner",
+      recommendation: "Rotate the credential immediately and load it from an environment variable.",
       evidenceUrl: blobUrl(f, s.path),
       source: "auditor",
     });
@@ -193,6 +205,7 @@ export function deterministicFindings(
         .map((o) => `${o.dep.name} ${o.dep.version} → ${o.latest}`)
         .join("; "),
       evidenceLabel: behind[0].dep.file,
+      tool: "npm registry",
       evidenceUrl: blobUrl(f, behind[0].dep.file),
       source: "auditor",
     });
@@ -204,6 +217,7 @@ export function deterministicFindings(
       category: "Maintainability",
       detail: m.bigFiles.map((b) => `${b.path} (${Math.round(b.size / 1024)} KB)`).join("; "),
       evidenceLabel: m.bigFiles[0].path,
+      file: m.bigFiles[0].path,
       evidenceUrl: blobUrl(f, m.bigFiles[0].path),
       source: "quality" as AgentId,
     });

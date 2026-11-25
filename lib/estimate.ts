@@ -42,6 +42,7 @@ export function estimate(stories: Story[], health: Health, contingencyPct = 0): 
     cost: { low: totals.optimistic * RATE, likely: totals.likely * RATE, high: totals.pessimistic * RATE },
     weeks: { low: weeks(totals.optimistic), likely: weeks(totals.likely), high: weeks(totals.pessimistic) },
     teamSize: TEAM,
+    drivers: health.dimensions.filter((d) => d.score < 60),
     assumptions: [
       `Blended rate of $${RATE}/hour (illustrative, not a quote).`,
       `Team of ${TEAM} engineers at ${PRODUCTIVE_HOURS_PER_WEEK} productive hours per person per week.`,

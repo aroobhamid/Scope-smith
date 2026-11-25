@@ -23,15 +23,26 @@ export const AGENTS: { id: AgentId; name: string; role: string }[] = [
 
 export type Severity = "critical" | "high" | "medium" | "low";
 
+/** verified = proved by a tool; inferred = model judgement anchored to a verified quote; recommendation = advice. */
+export type FindingStatus = "verified" | "inferred" | "recommendation";
+export type Confidence = "high" | "medium" | "low";
+
 export type Finding = {
   id: string;
   title: string;
   severity: Severity;
   category: string;
   detail: string;
+  status: FindingStatus;
+  confidence: Confidence;
+  tool: string;
+  source: AgentId;
   evidenceLabel?: string;
   evidenceUrl?: string;
-  source: AgentId;
+  file?: string;
+  line?: number;
+  snippet?: string;
+  recommendation?: string;
 };
 
 export type Health = {
@@ -53,6 +64,15 @@ export type Story = {
   area: string;
   size: "S" | "M" | "L" | "XL";
   phase: "foundation" | "build" | "launch";
+  /** Finding ids this story addresses (validated against real findings). */
+  addresses?: string[];
+  source?: "model" | "fallback";
+};
+
+export type Requirements = {
+  assumptions: string[];
+  ambiguities: string[];
+  exclusions: string[];
 };
 
 export type EstimateLine = {
@@ -74,24 +94,55 @@ export type Estimate = {
   weeks: { low: number; likely: number; high: number };
   teamSize: number;
   assumptions: string[];
+  /** Health dimensions that are widening the range. */
+  drivers: { name: string; score: number; note: string }[];
 };
 
 export type RepoSummary = {
   owner: string;
   repo: string;
   url: string;
+  branch: string;
   description: string;
   stars: number;
   pushedAt: string;
   languages: string[];
   sourceFiles: number;
   testFiles: number;
+  filesTotal: number;
+  filesSampled: number;
+  depsAnalysed: number;
 };
 
 export type CriticReport = {
   verdict: "ok" | "concerns";
   concerns: string[];
   droppedFindings: number;
+  rounds: number;
+};
+
+export type AgentStatus =
+  | "pending"
+  | "running"
+  | "completed"
+  | "failed"
+  | "needs_review"
+  | "reinvestigating";
+
+export type TraceKind = "status" | "task" | "tool" | "finding" | "handoff" | "review" | "note";
+
+/** One real backend execution event. `source` says whether it came from a live run or recorded demo data. */
+export type TraceEvent = {
+  seq: number;
+  ts: number;
+  source: "live" | "demo";
+  agent: AgentId;
+  kind: TraceKind;
+  status?: AgentStatus;
+  message: string;
+  tool?: { name: string; input?: string; output?: string; ms?: number };
+  to?: AgentId;
+  evidence?: { label: string; url?: string };
 };
 
 export type ResultKey =
@@ -100,13 +151,25 @@ export type ResultKey =
   | "architecture"
   | "findings"
   | "stories"
+  | "requirements"
   | "estimate"
   | "critic"
   | "proposal";
 
+export type Results = {
+  repo?: RepoSummary;
+  health?: Health;
+  architecture?: Architecture;
+  findings?: Finding[];
+  stories?: Story[];
+  requirements?: Requirements;
+  estimate?: Estimate;
+  critic?: CriticReport;
+  proposal?: string;
+};
+
 export type StreamEvent =
-  | { type: "agent"; agent: AgentId; status: "start" | "done" | "error"; message: string }
-  | { type: "log"; agent: AgentId; message: string }
+  | { type: "trace"; event: TraceEvent }
   | { type: "result"; key: ResultKey; data: unknown }
   | { type: "done" }
   | { type: "error"; message: string };
