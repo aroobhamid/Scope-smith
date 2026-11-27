@@ -21,34 +21,39 @@ export function llmConfigured(): boolean {
 }
 
 export type LlmOpts = { maxTokens?: number; signal?: AbortSignal };
+export type LlmResult = { text: string; truncated: boolean };
+
+/** Hard ceiling for any single reply, so a retry can never run away with the budget. */
+export const MAX_TOKENS_CAP = 8000;
 
 /**
  * One model call through the LiteLLM gateway. Never leaks provider errors to the browser.
+ * Reports whether the reply was cut off by the token limit (finish_reason "length").
  * If the model rejects the usual sampling parameters (HTTP 400), retries once with the
  * newer `max_completion_tokens` parameter and no temperature.
  */
-export async function ask(system: string, user: string, opts: LlmOpts = {}): Promise<string> {
+export async function askMeta(system: string, user: string, opts: LlmOpts = {}): Promise<LlmResult> {
   const messages: OpenAI.Chat.ChatCompletionMessageParam[] = [
     { role: "system", content: system },
     { role: "user", content: user },
   ];
   const model = process.env.LITELLM_MODEL!;
-  const max = opts.maxTokens ?? 1800;
-  const reqOpts = { timeout: 55_000, signal: opts.signal };
+  const max = Math.min(opts.maxTokens ?? 1800, MAX_TOKENS_CAP);
+  const reqOpts = { timeout: 90_000, signal: opts.signal };
+  const toResult = (res: OpenAI.Chat.ChatCompletion): LlmResult => ({
+    text: res.choices[0]?.message?.content ?? "",
+    truncated: res.choices[0]?.finish_reason === "length",
+  });
   try {
     try {
-      const res = await client().chat.completions.create(
-        { model, messages, max_tokens: max, temperature: 0.2 },
-        reqOpts,
+      return toResult(
+        await client().chat.completions.create({ model, messages, max_tokens: max, temperature: 0.2 }, reqOpts),
       );
-      return res.choices[0]?.message?.content ?? "";
     } catch (err) {
       if (err instanceof OpenAI.APIError && err.status === 400 && !opts.signal?.aborted) {
-        const res = await client().chat.completions.create(
-          { model, messages, max_completion_tokens: max },
-          reqOpts,
+        return toResult(
+          await client().chat.completions.create({ model, messages, max_completion_tokens: max }, reqOpts),
         );
-        return res.choices[0]?.message?.content ?? "";
       }
       throw err;
     }
@@ -57,6 +62,20 @@ export async function ask(system: string, user: string, opts: LlmOpts = {}): Pro
     console.error("LLM call failed", err);
     throw new Error("The AI gateway call failed. Check the server logs.");
   }
+}
+
+/**
+ * Plain-text call. If the reply is cut off, retries once with a bigger budget; if it is
+ * still cut off, throws so the caller can fall back instead of showing half a document.
+ */
+export async function ask(system: string, user: string, opts: LlmOpts = {}): Promise<string> {
+  const base = opts.maxTokens ?? 1800;
+  let r = await askMeta(system, user, opts);
+  if (r.truncated && base < MAX_TOKENS_CAP) {
+    r = await askMeta(system, user, { ...opts, maxTokens: Math.min(base * 2, MAX_TOKENS_CAP) });
+  }
+  if (r.truncated) throw new Error("The AI reply was cut off by the token limit.");
+  return r.text;
 }
 
 /** Extracts the first JSON object from a model reply, tolerating code fences and chatter. */
@@ -72,7 +91,10 @@ export function parseJson<T>(text: string): T | null {
   }
 }
 
-/** Calls the model and validates the reply with a zod schema. One repair attempt, then null. */
+/**
+ * Calls the model and validates the reply with a zod schema. One repair attempt, then null.
+ * A reply that was cut off by the token limit is retried with double the budget (up to the cap).
+ */
 export async function askJson<S extends z.ZodType>(
   system: string,
   user: string,
@@ -80,17 +102,21 @@ export async function askJson<S extends z.ZodType>(
   opts: LlmOpts = {},
 ): Promise<z.output<S> | null> {
   const sys = system + "\nReply with a single JSON object only. No prose, no code fences.";
+  let max = opts.maxTokens ?? 1800;
   let note = "";
   for (let attempt = 0; attempt < 2; attempt++) {
-    const reply = await ask(sys, user + note, opts);
-    const obj = parseJson<unknown>(reply);
-    if (obj === null) {
+    const { text, truncated } = await askMeta(sys, user + note, { ...opts, maxTokens: max });
+    const obj = parseJson<unknown>(text);
+    if (obj !== null) {
+      const r = schema.safeParse(obj);
+      if (r.success) return r.data;
+      note = `\n\nYour previous reply did not match the required shape (${r.error.issues[0]?.message ?? "invalid"}). Return only a corrected JSON object.`;
+    } else if (truncated) {
+      max = Math.min(max * 2, MAX_TOKENS_CAP);
+      note = "\n\nYour previous reply was cut off before it finished. Return the complete JSON object, and keep the text fields short.";
+    } else {
       note = "\n\nYour previous reply was not valid JSON. Return only the JSON object.";
-      continue;
     }
-    const r = schema.safeParse(obj);
-    if (r.success) return r.data;
-    note = `\n\nYour previous reply did not match the required shape (${r.error.issues[0]?.message ?? "invalid"}). Return only a corrected JSON object.`;
   }
   return null;
 }

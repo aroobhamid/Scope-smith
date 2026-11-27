@@ -74,7 +74,7 @@ export function computeHealth(
 
   // Dependencies
   let deptScore = 60;
-  let depNote = "not assessed (no supported manifest)";
+  let depNote = "version freshness not assessed (that check covers npm packages only; vulnerabilities are checked separately)";
   if (deps.checked > 0) {
     const one = deps.outdated.filter((o) => o.majorsBehind === 1).length;
     const two = deps.outdated.filter((o) => o.majorsBehind >= 2).length;

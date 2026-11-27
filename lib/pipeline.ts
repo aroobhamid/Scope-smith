@@ -65,7 +65,7 @@ const WRITER_SYS =
   "You are the Proposal Writer for a software house. Write a client-ready proposal in Markdown using ONLY the case file provided. " +
   "Sections: Executive summary; Client requirements; Existing system assessment; Key technical findings; Recommended scope and deliverables (by phase, referencing story ids); " +
   "Effort, timeline and cost (a table with low / likely / high hours, cost and weeks); Risks and mitigations; Assumptions and exclusions; Next steps. " +
-  "Cite findings by title and distinguish verified findings from inferred ones. Do not invent numbers, dates, names or technologies. Label the numbers as indicative.";
+  "Cite findings by title and distinguish verified findings from inferred ones. Do not invent numbers, dates, names or technologies. Label the numbers as indicative. Keep the whole proposal under about 1,500 words and always finish every section.";
 
 export async function runPipeline(input: Input, emit: Emit, opts: RunOptions = {}): Promise<void> {
   const deps = opts.deps ?? liveDeps;
@@ -91,7 +91,7 @@ export async function runPipeline(input: Input, emit: Emit, opts: RunOptions = {
       PLANNER_SYS + RULES,
       `Repository: ${parsed.owner}/${parsed.repo}\n${untrusted("client_brief", brief)}`,
       PlannerOut,
-      llm(600),
+      llm(800),
     );
     if (out) plan = out;
     else planDegraded = true;
@@ -228,7 +228,7 @@ export async function runPipeline(input: Input, emit: Emit, opts: RunOptions = {
 
     let out: z.output<typeof ArchitectOut> | null = null;
     try {
-      out = await deps.askJson(ARCH_SYS + RULES, archUser, ArchitectOut, llm(2200));
+      out = await deps.askJson(ARCH_SYS + RULES, archUser, ArchitectOut, llm(4500));
     } catch (err) {
       if (signal?.aborted) throw err;
     }
@@ -334,7 +334,7 @@ export async function runPipeline(input: Input, emit: Emit, opts: RunOptions = {
             ),
           ].join("\n\n"),
           FixOut,
-          llm(1500),
+          llm(3000),
         );
       } catch (err) {
         if (signal?.aborted) throw err;
@@ -410,7 +410,7 @@ export async function runPipeline(input: Input, emit: Emit, opts: RunOptions = {
         ),
       ].join("\n\n"),
       StoriesOut,
-      llm(2500),
+      llm(3500),
     );
     if (out) {
       stories = out.stories.map((s, i) => ({
@@ -472,7 +472,7 @@ export async function runPipeline(input: Input, emit: Emit, opts: RunOptions = {
         `Estimate: ${est.totals.optimistic}/${est.totals.likely}/${est.totals.pessimistic} hours (optimistic/likely/pessimistic)`,
       ].join("\n\n"),
       CriticOut,
-      llm(900),
+      llm(1500),
     );
   } catch (err) {
     if (signal?.aborted) throw err;
@@ -563,7 +563,7 @@ export async function runPipeline(input: Input, emit: Emit, opts: RunOptions = {
           critic_concerns: concerns,
         }),
       ),
-      llm(3200),
+      llm(4500),
     );
   } catch (err) {
     if (signal?.aborted) throw err;
